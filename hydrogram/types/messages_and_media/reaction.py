@@ -34,15 +34,15 @@ class Reaction(Object):
         custom_emoji_id (``int``, *optional*):
             Custom emoji id.
 
-        star (``bool``, *optional*):
-            Paid Telegram Star reaction.
-
         count (``int``, *optional*):
             Reaction count.
 
         chosen_order (``int``, *optional*):
             Chosen reaction order.
             Available for chosen reactions.
+
+        is_paid (``bool``, *optional*):
+            True, if the reaction is a paid star reaction.
     """
 
     def __init__(
@@ -51,17 +51,17 @@ class Reaction(Object):
         client: hydrogram.Client = None,
         emoji: str | None = None,
         custom_emoji_id: int | None = None,
-        star: bool | None = None,
         count: int | None = None,
         chosen_order: int | None = None,
+        is_paid: bool | None = None,
     ):
         super().__init__(client)
 
         self.emoji = emoji
         self.custom_emoji_id = custom_emoji_id
-        self.star = star
         self.count = count
         self.chosen_order = chosen_order
+        self.is_paid = is_paid
 
     @staticmethod
     def _parse(client: hydrogram.Client, reaction: raw.base.Reaction) -> Reaction:
@@ -72,8 +72,9 @@ class Reaction(Object):
             return Reaction(client=client, custom_emoji_id=reaction.document_id)
 
         if isinstance(reaction, raw.types.ReactionPaid):
-            return Reaction(client=client, star=True)
-        return None
+            return Reaction(client=client, is_paid=True)
+
+        return Reaction(client=client)
 
     @staticmethod
     def _parse_count(client: hydrogram.Client, reaction_count: raw.base.ReactionCount) -> Reaction:
