@@ -202,3 +202,20 @@ def test_validation_timeout_preserves_inputs(checkout, monkeypatch):
     updater.validate_candidate.side_effect = subprocess.TimeoutExpired("pytest", 300)
     assert updater.main(["--apply"]) == 1
     assert updater.get_layer((checkout / updater.SCHEMA_PATH).read_text()) == 100
+
+
+def test_tdlib_mismatch_can_be_explicitly_allowed(checkout, monkeypatch):
+    mock_sources(monkeypatch, upstream(101), upstream(101, "another#4567 = Example;"))
+    assert updater.main(["--apply", "--allow-tdlib-mismatch"]) == 0
+    updater.validate_candidate.assert_called_once()
+    assert updater.get_layer((checkout / updater.SCHEMA_PATH).read_text()) == 101
+
+
+def test_fetch_with_pinned_commit_skips_commit_lookup(monkeypatch):
+    commit = "c" * 40
+    get = Mock(return_value=Mock(content=upstream().encode()))
+    monkeypatch.setattr(updater.requests, "get", get)
+    _, source = updater.fetch_source(updater.DESKTOP_REPO, updater.DESKTOP_PATH, commit)
+    assert source["revision"] == commit
+    get.assert_called_once()
+    assert "api.github.com" not in get.call_args.args[0]

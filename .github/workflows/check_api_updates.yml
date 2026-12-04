@@ -26,12 +26,20 @@ concurrency:
   group: mtproto-schema-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  UPDATE_BRANCH: update/mtproto-api-updates
+
 jobs:
   check-schema-updates:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
         with:
           version: '0.13.6'
@@ -45,14 +53,17 @@ jobs:
         id: drift
         run: |
           status=0
-          uv run --locked python dev_tools/check_api_schema_updates.py \
+          # TDLib usually lags behind Telegram Desktop; follow Telegram Desktop and
+          # surface any disagreement in the report instead of blocking the update.
+          uv run --locked python dev_tools/check_api_schema_updates.py --allow-tdlib-mismatch \
             --report schema-update.md --json-report schema-update.json || status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"
           case "$status" in
             0|2) ;;
             *) exit "$status" ;;
           esac
-      - name: Validate the pinned candidate before producing a patch
+      - name: Validate and apply the pinned candidate
+        id: apply
         if: steps.drift.outputs.status == '2'
         run: |
           uv run --locked python - <<'PY'
@@ -63,12 +74,15 @@ jobs:
           source = json.loads(Path('schema-update.json').read_text())['provenance']
           subprocess.run([
               'uv', 'run', '--locked', 'python', 'dev_tools/check_api_schema_updates.py',
-              '--apply', '--revision', source['desktop']['revision'],
+              '--apply', '--allow-tdlib-mismatch',
+              '--revision', source['desktop']['revision'],
               '--tdlib-revision', source['tdlib']['revision'],
               '--report', 'schema-update.md', '--json-report', 'schema-update.json',
           ], check=True)
           PY
           git diff --binary -- compiler/api/source > schema-update.patch
+          layer=$(grep -oP '^//\s*LAYER\s+\K\d+' compiler/api/source/main_api.tl)
+          echo "layer=$layer" >> "$GITHUB_OUTPUT"
       - name: Publish adoption report and validation results
         if: always()
         run: |
@@ -85,8 +99,44 @@ jobs:
             schema-update.json
             schema-update.patch
           if-no-files-found: ignore
-      - name: Signal protocol drift for maintainer review
-        if: steps.drift.outputs.status == '2'
+      - name: Commit the update and open or refresh the pull request
+        if: >-
+          steps.drift.outputs.status == '2' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LAYER: ${{ steps.apply.outputs.layer }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          echo '::error::MTProto schema drift detected. Review the report, compatibility tests, RPC errors, and candidate patch in the workflow artifacts.'
-          exit 1
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          printf 'Updated MTProto API schema to Layer %s.\n' "$LAYER" \
+            > "news/$(date -u +%Y%m%d%H%M%S).misc.rst"
+
+          git checkout -B "$UPDATE_BRANCH"
+          git add compiler/api/source/main_api.tl compiler/api/source/provenance.json news/
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+            exit 0
+          fi
+          git commit -m "Update MTProto API schema to Layer ${LAYER}"
+          git push --force --set-upstream origin "$UPDATE_BRANCH"
+
+          title="Update MTProto API schema to Layer ${LAYER}"
+          body_file=$(mktemp)
+          {
+            echo "Automated MTProto API schema update to Layer ${LAYER}."
+            echo
+            echo "Generation and the offline test suite were validated before the update was applied."
+            echo
+            cat schema-update.md
+          } | head -c 60000 > "$body_file"
+
+          pr_number=$(gh pr list --head "$UPDATE_BRANCH" --state open --json number -q '.[0].number')
+          if [ -n "$pr_number" ]; then
+            gh pr edit "$pr_number" --title "$title" --body-file "$body_file"
+          else
+            gh pr create --base "$BASE_BRANCH" --head "$UPDATE_BRANCH" \
+              --title "$title" --body-file "$body_file"
+          fi

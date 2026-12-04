@@ -108,7 +108,12 @@ validates in a temporary copy of the current compiler, library, and tests. Only 
 successful candidate replaces the schema and provenance inputs. Invalid schemas,
 missing layers, duplicate IDs, changed manual primitives, layer downgrades,
 TDLib disagreements, generation failures, and failing tests block adoption.
-No validation bypass or force-update option is provided. ``make update-api-schema``
+TDLib usually trails Telegram Desktop by a few layers, so ``--allow-tdlib-mismatch``
+adopts the Desktop schema even when TDLib disagrees or lacks new declarations; the
+disagreements are still listed in the report. Generation and the test suite are
+always validated. A 40-character commit ID passed to ``--revision`` or
+``--tdlib-revision`` is used directly without querying the GitHub API.
+No other validation bypass or force-update option is provided. ``make update-api-schema``
 selects and validates the latest mutually verified upstream schema.
 
 If a candidate fails, inputs stay unchanged and the report explains the failure;

@@ -138,11 +138,14 @@ def normalize_schema(schema: str) -> str:
 
 def fetch_source(repository: str, path: str, revision: str) -> tuple[str, dict]:
     """Resolve a branch once, then download only from an immutable commit."""
-    response = requests.get(
-        f"https://api.github.com/repos/{repository}/commits/{revision}", timeout=30
-    )
-    response.raise_for_status()
-    commit = response.json()["sha"]
+    if re.fullmatch(r"[0-9a-f]{40}", revision):
+        commit = revision
+    else:
+        response = requests.get(
+            f"https://api.github.com/repos/{repository}/commits/{revision}", timeout=30
+        )
+        response.raise_for_status()
+        commit = response.json()["sha"]
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Invalid upstream commit SHA")
     url = f"https://raw.githubusercontent.com/{repository}/{commit}/{path}"
@@ -295,6 +298,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--json-report", type=Path, help="Write provenance and declaration changes"
     )
+    parser.add_argument(
+        "--allow-tdlib-mismatch",
+        action="store_true",
+        help="Adopt Telegram Desktop even when TDLib lags behind or disagrees",
+    )
     args = parser.parse_args(argv)
     try:
         if args.validate:
@@ -326,7 +334,9 @@ def main(argv: list[str] | None = None) -> int:
         if get_layer(new) < get_layer(old):
             raise ValueError("Refusing a schema layer downgrade")
         comparison = provenance["comparison"]
-        if comparison["changed"] or comparison["missing_from_tdlib"]:
+        if not args.allow_tdlib_mismatch and (
+            comparison["changed"] or comparison["missing_from_tdlib"]
+        ):
             raise ValueError(
                 "Telegram Desktop and TDLib disagree; review the report before adoption"
             )

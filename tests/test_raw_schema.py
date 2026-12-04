@@ -250,3 +250,19 @@ def test_transport_config_bare_vectors_match_wire_format():
     parsed = TLObject.read(stream)
     assert parsed.rules[0].ips[0].port == 443
     assert stream.read() == b""
+
+
+def test_base_type_lives_in_its_own_namespace_not_the_constructor_namespace():
+    # walletStakingInfo (no namespace) constructs wallet.StakingInfo; the base
+    # class must be exported from hydrogram.raw.base.wallet, not the root.
+    for path in (ROOT / "compiler/api/source").glob("*.tl"):
+        for line in path.read_text().splitlines():
+            match = compiler.COMBINATOR_RE.match(line)
+            if not match:
+                continue
+            qualname, _, qualtype = match.groups()
+            if qualtype.startswith("Vector") or "." in qualname or "." not in qualtype:
+                continue
+            typespace, _, name = qualtype.partition(".")
+            assert hasattr(getattr(raw.base, typespace), name)
+            assert not hasattr(raw.base, name) or not isinstance(getattr(raw.base, name), type)
