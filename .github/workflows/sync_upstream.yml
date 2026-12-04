@@ -1,0 +1,215 @@
+name: Sync Upstream
+
+# Daily: replay new hydrogram/hydrogram commits onto this fork's default branch,
+# validate them, open a pull request and rebase-merge it. Any failure (rebase
+# conflict, failing checks, push or merge refusal) is reported in an issue.
+#
+# Pushing commits that modify .github/workflows needs a token with the
+# `workflow` scope; GITHUB_TOKEN never has it. Add a fine-grained token with
+# Contents, Pull requests, Issues and Workflows write access as the
+# SYNC_TOKEN secret. Pull requests opened with it also trigger the normal CI.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: hydrogram/hydrogram
+  UPSTREAM_BRANCH: dev
+  SYNC_BRANCH: sync/upstream
+  MARKER: .github/UPSTREAM_SYNC_SHA
+  ISSUE_TITLE: Upstream sync failed
+
+jobs:
+  sync:
+    if: github.repository != 'hydrogram/hydrogram'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      BASE_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Find new upstream commits
+        id: detect
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream "$UPSTREAM_BRANCH"
+          head=$(git rev-parse FETCH_HEAD)
+          if [ -s "$MARKER" ]; then
+            last=$(tr -d '[:space:]' < "$MARKER")
+          else
+            last=$(git merge-base HEAD "$head")
+          fi
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "last=$last" >> "$GITHUB_OUTPUT"
+          if [ "$last" = "$head" ]; then
+            echo "Already in sync with ${UPSTREAM_REPO}@${head}"
+            echo "pending=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git merge-base --is-ancestor "$last" "$head"; then
+            echo "reason=Upstream history was rewritten: ${last} is no longer an ancestor of ${head}." >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "pending=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "### New upstream commits"
+            git log --format='- [`%h`](https://github.com/'"$UPSTREAM_REPO"'/commit/%H) %s' "$last..$head"
+          } | tee commits.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Rebase upstream commits onto the default branch
+        id: rebase
+        if: steps.detect.outputs.pending == 'true'
+        env:
+          LAST: ${{ steps.detect.outputs.last }}
+          HEAD_SHA: ${{ steps.detect.outputs.head }}
+        run: |
+          git checkout -B "$SYNC_BRANCH" "$HEAD_SHA"
+          if ! git rebase --onto "origin/$BASE_BRANCH" "$LAST" > rebase.log 2>&1; then
+            {
+              echo "reason=Rebasing the upstream commits onto \`$BASE_BRANCH\` hit conflicts."
+              echo "conflicts<<EOF"
+              git diff --name-only --diff-filter=U
+              echo "EOF"
+              echo "stopped=$(cat .git/rebase-merge/stopped-sha 2>/dev/null || true)"
+            } >> "$GITHUB_OUTPUT"
+            cat rebase.log
+            git rebase --abort
+            exit 1
+          fi
+          echo "$HEAD_SHA" > "$MARKER"
+          git add "$MARKER"
+          git commit -m "chore(sync): record upstream ${UPSTREAM_REPO}@${HEAD_SHA:0:7}"
+
+      - uses: astral-sh/setup-uv@v5
+        if: steps.detect.outputs.pending == 'true'
+        with:
+          version: '0.13.6'
+          python-version: '3.11'
+          enable-cache: true
+
+      - name: Validate the rebased branch
+        id: validate
+        if: steps.detect.outputs.pending == 'true'
+        run: |
+          set -o pipefail
+          {
+            uv sync --locked --all-extras --dev &&
+            uv run --locked ruff format --check . &&
+            uv run --locked ruff check . &&
+            uv run --locked make api &&
+            uv run --locked pytest -q tests
+          } 2>&1 | tee validate.log || {
+            echo "reason=Checks failed on the rebased branch (lint, API generation or tests)." >> "$GITHUB_OUTPUT"
+            exit 1
+          }
+
+      - name: Push, open the pull request and rebase-merge it
+        id: merge
+        if: steps.detect.outputs.pending == 'true'
+        env:
+          HEAD_SHA: ${{ steps.detect.outputs.head }}
+        run: |
+          fail() { echo "reason=$1" >> "$GITHUB_OUTPUT"; exit 1; }
+          git push --force origin "HEAD:refs/heads/$SYNC_BRANCH" \
+            || fail "Pushing \`$SYNC_BRANCH\` was refused. If upstream changed workflow files, add a SYNC_TOKEN secret with the workflow scope."
+
+          title="chore(sync): sync upstream ${UPSTREAM_REPO}@${HEAD_SHA:0:7}"
+          {
+            echo "Automated sync of [\`${UPSTREAM_REPO}@${UPSTREAM_BRANCH}\`](https://github.com/${UPSTREAM_REPO}/tree/${HEAD_SHA}) rebased onto \`${BASE_BRANCH}\`."
+            echo
+            echo "Lint, API generation and the test suite passed on the rebased branch."
+            echo
+            cat commits.md
+          } > body.md
+
+          pr=$(gh pr list --head "$SYNC_BRANCH" --base "$BASE_BRANCH" --state open --json number -q '.[0].number')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "$title" --body-file body.md || fail "Updating the sync pull request failed."
+          else
+            url=$(gh pr create --head "$SYNC_BRANCH" --base "$BASE_BRANCH" --title "$title" --body-file body.md) \
+              || fail "Opening the sync pull request failed."
+            pr=${url##*/}
+          fi
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+
+          for attempt in 1 2 3 4 5; do
+            if gh pr merge "$pr" --rebase --match-head-commit "$(git rev-parse HEAD)"; then
+              exit 0
+            fi
+            sleep $((attempt * 10))
+          done
+          fail "Rebase-merging pull request #${pr} was refused (branch protection, required checks or a conflict)."
+
+      - name: Close the failure issue after a successful sync
+        if: success() && steps.detect.outputs.pending == 'true'
+        run: |
+          issue=$(gh issue list --state open --search "\"$ISSUE_TITLE\" in:title" --json number,title \
+            -q ".[] | select(.title == \"$ISSUE_TITLE\") | .number" | head -n1)
+          if [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "Resolved: synced ${UPSTREAM_REPO}@${{ steps.detect.outputs.head }}."
+          fi
+
+      - name: Report the failure in an issue
+        if: failure()
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          LAST: ${{ steps.detect.outputs.last }}
+          HEAD_SHA: ${{ steps.detect.outputs.head }}
+          REASON: ${{ steps.detect.outputs.reason || steps.rebase.outputs.reason || steps.validate.outputs.reason || steps.merge.outputs.reason || 'The sync workflow failed unexpectedly.' }}
+          CONFLICTS: ${{ steps.rebase.outputs.conflicts }}
+          STOPPED: ${{ steps.rebase.outputs.stopped }}
+          PR: ${{ steps.merge.outputs.pr }}
+        run: |
+          {
+            echo "**${REASON}**"
+            echo
+            echo "- Upstream: \`${UPSTREAM_REPO}@${UPSTREAM_BRANCH}\` (\`${LAST:0:7}\` → \`${HEAD_SHA:0:7}\`)"
+            echo "- Workflow run: ${RUN_URL}"
+            [ -n "$PR" ] && echo "- Pull request: #${PR}"
+            [ -n "$STOPPED" ] && echo "- Stopped at upstream commit: ${UPSTREAM_REPO}@${STOPPED}"
+            if [ -n "$CONFLICTS" ]; then
+              echo
+              echo "Conflicting files:"
+              echo "$CONFLICTS" | sed 's/^/- `/; s/$/`/'
+            fi
+            if [ -f validate.log ]; then
+              echo
+              echo "<details><summary>Check output (tail)</summary>"
+              echo
+              echo '```'
+              tail -n 60 validate.log
+              echo '```'
+              echo "</details>"
+            fi
+            [ -f commits.md ] && { echo; cat commits.md; }
+            echo
+            echo "To sync by hand, rebase \`${LAST:0:7}..${HEAD_SHA:0:7}\` from upstream onto \`${BASE_BRANCH}\`, resolve the conflicts, and write \`${HEAD_SHA}\` to \`${MARKER}\` in the same pull request."
+          } > issue.md
+
+          issue=$(gh issue list --state open --search "\"$ISSUE_TITLE\" in:title" --json number,title \
+            -q ".[] | select(.title == \"$ISSUE_TITLE\") | .number" | head -n1)
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body-file issue.md
+          else
+            gh issue create --title "$ISSUE_TITLE" --body-file issue.md
+          fi
