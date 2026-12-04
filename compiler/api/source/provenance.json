@@ -1,23 +1,75 @@
 {
   "comparison": {
-    "changed": [],
-    "missing_from_tdlib": [],
-    "shared": 2578
+    "changed": [
+      "channels.joinChannel",
+      "dialog",
+      "inputMessageReadMetric",
+      "messages.sponsoredMessages",
+      "peerSettings",
+      "starGift",
+      "userFull"
+    ],
+    "missing_from_tdlib": [
+      "botProfileWidget",
+      "bots.editProfileWidgetChatData",
+      "bots.editProfileWidgetData",
+      "bots.getProfileWidgetPublicData",
+      "bots.getProfileWidgetQueryAnswer",
+      "channels.editChannelNews",
+      "feed.dislikePost",
+      "feed.feedMessages",
+      "feed.feedMessagesNotModified",
+      "feed.forYouFeed",
+      "feed.getFeed",
+      "feed.getForYou",
+      "feed.getInterestCategories",
+      "feed.getSponsoredMessages",
+      "feed.interestCategories",
+      "feed.interestCategoriesNotModified",
+      "feed.interestCategory",
+      "feed.likePost",
+      "feed.readFeed",
+      "feed.setInterestCategories",
+      "feedItemInterestCategories",
+      "feedItemMessage",
+      "feedItemMessageGroup",
+      "feedPosition",
+      "inputFeedEvent",
+      "messages.getVoipModels",
+      "messages.reportFeedEvents",
+      "messages.reportNotSpam",
+      "payments.getResaleStarGiftsMerged",
+      "updateBotProfileWidget",
+      "updateBotProfileWidgetData",
+      "updateBotProfileWidgetQuery",
+      "updateReadFeed",
+      "voipModel",
+      "wallet.getStakingInfo",
+      "wallet.stake",
+      "wallet.unstake",
+      "walletStakingActionDeposit",
+      "walletStakingActionWithdraw",
+      "walletStakingActionWithdrawPending",
+      "walletStakingInfo",
+      "walletStakingPrepared",
+      "walletTransactionPeerStaking"
+    ],
+    "shared": 2635
   },
   "desktop": {
     "path": "Telegram/SourceFiles/mtproto/scheme/api.tl",
     "repository": "telegramdesktop/tdesktop",
-    "revision": "f985723b552b30fe1c17d377d57f44e61a15a8c4",
-    "sha256": "76922ce265441d3f2f5188f56b69b41e1cb11354657ea547707507f8c3b93826",
-    "url": "https://raw.githubusercontent.com/telegramdesktop/tdesktop/f985723b552b30fe1c17d377d57f44e61a15a8c4/Telegram/SourceFiles/mtproto/scheme/api.tl"
+    "revision": "d9e3a015e30b62e3af643e71d5198bc1c883a09a",
+    "sha256": "8a1c4c46f42ec4dc4ce837284494a98b019ae6e8cbcfcf710a39fccdb21dcf41",
+    "url": "https://raw.githubusercontent.com/telegramdesktop/tdesktop/d9e3a015e30b62e3af643e71d5198bc1c883a09a/Telegram/SourceFiles/mtproto/scheme/api.tl"
   },
-  "layer": 232,
-  "normalized_sha256": "bae214875b52d4d1a52482ca3c644c5e5ce295306f7c43037b494313e3152782",
+  "layer": 236,
+  "normalized_sha256": "74a6045fd39908b54b25751a37bfde1ba86dddd8ae3d3b86b62e0bbb4fe1cc82",
   "tdlib": {
     "path": "td/generate/scheme/telegram_api.tl",
     "repository": "tdlib/td",
-    "revision": "4c6377aa7386c39217878a9a56d581922ad37ca4",
-    "sha256": "6628b4c4457112b819f4bd35104170b3610822eed4a54240a304adb28cb66ec6",
-    "url": "https://raw.githubusercontent.com/tdlib/td/4c6377aa7386c39217878a9a56d581922ad37ca4/td/generate/scheme/telegram_api.tl"
+    "revision": "d18edaa2992e9caf2968d44b5fb8bec52ebd1e66",
+    "sha256": "d0fac4a5a2e2a4ace78dafaed2416179db54362671dddefa370429e41cce69d5",
+    "url": "https://raw.githubusercontent.com/tdlib/td/d18edaa2992e9caf2968d44b5fb8bec52ebd1e66/td/generate/scheme/telegram_api.tl"
   }
 }
